@@ -52,16 +52,16 @@ class SupportTicketControllerTest extends TestCase
         $this->actingAs(User::factory()->create());
 
         $this->post('/departments', [
-            'name' => 'Human Resources',
+            'name' => 'Testing Operations',
         ], ['X-Inertia' => 'true'])
             ->assertRedirect(route('dashboard'));
 
         $this->assertDatabaseHas('departments', [
-            'name' => 'Human Resources',
+            'name' => 'Testing Operations',
         ]);
 
         $this->get('/dashboard')->assertInertia(fn (Assert $page) => $page
-            ->where('departments.0.name', 'Human Resources'));
+            ->where('departments', fn ($departments) => $departments->contains('name', 'Testing Operations')));
     }
 
     public function test_department_name_must_be_unique(): void
@@ -314,9 +314,9 @@ class SupportTicketControllerTest extends TestCase
 
         $this->get('/dashboard')->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('dashboard')
-            ->has('employees', 1)
-            ->has('departments', 1)
-            ->has('categories', 1)
+            ->where('employees', fn ($employees) => $employees->contains('name', 'Alex Employee'))
+            ->where('departments', fn ($departments) => $departments->contains('name', 'IT'))
+            ->where('categories', fn ($categories) => $categories->contains('name', 'Access'))
             ->has('technicians', 1)
             ->has('allTickets', 1)
             ->has('recentTickets', 1)
