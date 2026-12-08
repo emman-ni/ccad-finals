@@ -3,52 +3,70 @@
 namespace App\Services;
 
 use App\Models\SupportTicket;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class SupportTicketService
 {
+    public function all(): Collection
+    {
+        return SupportTicket::with(['employee.department', 'technician', 'category'])->get();
+    }
+
+    public function find(SupportTicket $ticket): SupportTicket
+    {
+        return $ticket->load(['employee.department', 'technician', 'category']);
+    }
+
     public function create(array $attributes): SupportTicket
     {
-        $this->sanitizeTextAttributes($attributes);
-        unset($attributes['resolved_at']);
+        return DB::transaction(function () use ($attributes): SupportTicket {
+            $this->sanitizeTextAttributes($attributes);
+            unset($attributes['resolved_at']);
 
-        if (($attributes['ticket_status'] ?? null) === SupportTicket::STATUS_RESOLVED) {
-            $attributes['resolved_at'] = now();
-        }
+            if (($attributes['ticket_status'] ?? null) === SupportTicket::STATUS_RESOLVED) {
+                $attributes['resolved_at'] = now();
+            }
 
-        return SupportTicket::create($attributes);
+            return SupportTicket::create($attributes);
+        });
     }
 
     public function update(SupportTicket $ticket, array $attributes): SupportTicket
     {
-        if ($ticket->ticket_status === SupportTicket::STATUS_CLOSED) {
-            throw ValidationException::withMessages([
-                'ticket_status' => 'Closed tickets cannot be edited.',
-            ]);
-        }
+        return DB::transaction(function () use ($ticket, $attributes): SupportTicket {
+            if ($ticket->ticket_status === SupportTicket::STATUS_CLOSED) {
+                throw ValidationException::withMessages([
+                    'ticket_status' => 'Closed tickets cannot be edited.',
+                ]);
+            }
 
-        $this->sanitizeTextAttributes($attributes);
-        unset($attributes['resolved_at']);
+            $this->sanitizeTextAttributes($attributes);
+            unset($attributes['resolved_at']);
 
-        $status = $attributes['ticket_status'] ?? $ticket->ticket_status;
-        if ($status === SupportTicket::STATUS_RESOLVED && $ticket->resolved_at === null) {
-            $attributes['resolved_at'] = now();
-        }
+            $status = $attributes['ticket_status'] ?? $ticket->ticket_status;
+            if ($status === SupportTicket::STATUS_RESOLVED && $ticket->resolved_at === null) {
+                $attributes['resolved_at'] = now();
+            }
 
-        $ticket->update($attributes);
+            $ticket->update($attributes);
 
-        return $ticket;
+            return $ticket;
+        });
     }
 
-    public function delete(SupportTicket $ticket): void
+    public function delete(SupportTicket $ticket): bool
     {
-        if ($ticket->ticket_status === SupportTicket::STATUS_CLOSED) {
-            throw ValidationException::withMessages([
-                'ticket_status' => 'Closed tickets cannot be deleted.',
-            ]);
-        }
+        return DB::transaction(function () use ($ticket): bool {
+            if ($ticket->ticket_status === SupportTicket::STATUS_CLOSED) {
+                throw ValidationException::withMessages([
+                    'ticket_status' => 'Closed tickets cannot be deleted.',
+                ]);
+            }
 
-        $ticket->delete();
+            return (bool) $ticket->delete();
+        });
     }
 
     private function sanitizeTextAttributes(array &$attributes): void

@@ -47,6 +47,177 @@ class SupportTicketControllerTest extends TestCase
         ]);
     }
 
+    public function test_department_can_be_created_from_the_dashboard(): void
+    {
+        $this->actingAs(User::factory()->create());
+
+        $this->post('/departments', [
+            'name' => 'Human Resources',
+        ], ['X-Inertia' => 'true'])
+            ->assertRedirect(route('dashboard'));
+
+        $this->assertDatabaseHas('departments', [
+            'name' => 'Human Resources',
+        ]);
+
+        $this->get('/dashboard')->assertInertia(fn (Assert $page) => $page
+            ->where('departments.0.name', 'Human Resources'));
+    }
+
+    public function test_department_name_must_be_unique(): void
+    {
+        $this->actingAs(User::factory()->create());
+        Department::create(['name' => 'Human Resources']);
+
+        $this->postJson('/departments', [
+            'name' => 'Human Resources',
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('name');
+    }
+
+    public function test_unassigned_department_can_be_deleted(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $department = Department::create(['name' => 'Temporary Department']);
+
+        $this->deleteJson("/departments/{$department->id}")
+            ->assertNoContent();
+
+        $this->assertDatabaseMissing('departments', ['id' => $department->id]);
+    }
+
+    public function test_department_assigned_to_an_employee_cannot_be_deleted(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $department = Department::create(['name' => 'IT']);
+        Employee::create([
+            'name' => 'Alex Employee',
+            'department_id' => $department->id,
+        ]);
+
+        $this->deleteJson("/departments/{$department->id}")
+            ->assertStatus(409)
+            ->assertJsonPath('message', 'Departments assigned to employees cannot be deleted.');
+
+        $this->assertDatabaseHas('departments', ['id' => $department->id]);
+    }
+
+    public function test_category_can_be_created_from_the_dashboard_with_a_description(): void
+    {
+        $this->actingAs(User::factory()->create());
+
+        $this->post('/categories', [
+            'name' => 'Network',
+            'description' => 'Wi-Fi and wired connectivity help.',
+        ], ['X-Inertia' => 'true'])
+            ->assertRedirect(route('dashboard'));
+
+        $this->assertDatabaseHas('categories', [
+            'name' => 'Network',
+            'description' => 'Wi-Fi and wired connectivity help.',
+        ]);
+    }
+
+    public function test_category_can_be_updated_with_a_unique_name_and_description(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $category = Category::create(['name' => 'Network']);
+
+        $this->patchJson("/categories/{$category->id}", [
+            'name' => 'Network Support',
+            'description' => 'Connectivity and wireless support.',
+        ])
+            ->assertOk()
+            ->assertJsonPath('name', 'Network Support')
+            ->assertJsonPath('description', 'Connectivity and wireless support.');
+    }
+
+    public function test_category_used_by_a_ticket_cannot_be_deleted(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $department = Department::create(['name' => 'IT']);
+        $employee = Employee::create([
+            'name' => 'Alex Employee',
+            'department_id' => $department->id,
+        ]);
+        $category = Category::create(['name' => 'Network']);
+        SupportTicket::create([
+            'employee_id' => $employee->id,
+            'category_id' => $category->id,
+            'priority_level' => 'Medium',
+            'ticket_description' => 'Cannot connect to Wi-Fi',
+            'ticket_status' => 'Open',
+        ]);
+
+        $this->deleteJson("/categories/{$category->id}")
+            ->assertStatus(409)
+            ->assertJsonPath('message', 'Categories used by support tickets cannot be deleted.');
+
+        $this->assertDatabaseHas('categories', ['id' => $category->id]);
+    }
+
+    public function test_unused_category_can_be_deleted(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $category = Category::create(['name' => 'Temporary category']);
+
+        $this->deleteJson("/categories/{$category->id}")
+            ->assertNoContent();
+
+        $this->assertDatabaseMissing('categories', ['id' => $category->id]);
+    }
+
+    public function test_employee_with_tickets_cannot_be_deleted(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $department = Department::create(['name' => 'IT']);
+        $employee = Employee::create([
+            'name' => 'Alex Employee',
+            'department_id' => $department->id,
+        ]);
+        $category = Category::create(['name' => 'Network']);
+        SupportTicket::create([
+            'employee_id' => $employee->id,
+            'category_id' => $category->id,
+            'priority_level' => 'Medium',
+            'ticket_description' => 'Cannot connect to Wi-Fi',
+            'ticket_status' => 'Open',
+        ]);
+
+        $this->deleteJson("/employees/{$employee->id}")
+            ->assertStatus(409)
+            ->assertJsonPath('message', 'Employees with support tickets cannot be deleted.');
+
+        $this->assertDatabaseHas('employees', ['id' => $employee->id]);
+    }
+
+    public function test_technician_with_assigned_tickets_cannot_be_deleted(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $department = Department::create(['name' => 'IT']);
+        $employee = Employee::create([
+            'name' => 'Alex Employee',
+            'department_id' => $department->id,
+        ]);
+        $category = Category::create(['name' => 'Network']);
+        $technician = Technician::create(['name' => 'Sam Technician']);
+        SupportTicket::create([
+            'employee_id' => $employee->id,
+            'technician_id' => $technician->id,
+            'category_id' => $category->id,
+            'priority_level' => 'Medium',
+            'ticket_description' => 'Cannot connect to Wi-Fi',
+            'ticket_status' => 'Open',
+        ]);
+
+        $this->deleteJson("/technicians/{$technician->id}")
+            ->assertStatus(409)
+            ->assertJsonPath('message', 'Technicians assigned to support tickets cannot be deleted.');
+
+        $this->assertDatabaseHas('technicians', ['id' => $technician->id]);
+    }
+
     public function test_technician_can_be_created_from_the_dashboard(): void
     {
         $this->actingAs(User::factory()->create());
@@ -151,6 +322,33 @@ class SupportTicketControllerTest extends TestCase
             ->has('recentTickets', 1)
             ->where('allTickets.0.department', 'IT')
             ->where('allTickets.0.resolvedAt', null));
+    }
+
+    public function test_dashboard_counts_tickets_by_each_status(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $department = Department::create(['name' => 'IT']);
+        $employee = Employee::create([
+            'name' => 'Alex Employee',
+            'department_id' => $department->id,
+        ]);
+        $category = Category::create(['name' => 'Access']);
+
+        foreach (['Open', 'In Progress', 'Resolved', 'Closed'] as $status) {
+            SupportTicket::create([
+                'employee_id' => $employee->id,
+                'category_id' => $category->id,
+                'priority_level' => 'Medium',
+                'ticket_description' => "{$status} ticket",
+                'ticket_status' => $status,
+            ]);
+        }
+
+        $this->get('/dashboard')->assertInertia(fn (Assert $page) => $page
+            ->where('ticketStats.open', 1)
+            ->where('ticketStats.inProgress', 1)
+            ->where('ticketStats.resolved', 1)
+            ->where('ticketStats.closed', 1));
     }
 
     public function test_ticket_can_be_resolved_from_the_dashboard_and_updates_the_counts(): void

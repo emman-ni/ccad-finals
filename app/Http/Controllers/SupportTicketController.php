@@ -8,6 +8,7 @@ use App\Models\SupportTicket;
 use App\Services\SupportTicketService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 
 class SupportTicketController extends Controller
 {
@@ -15,9 +16,7 @@ class SupportTicketController extends Controller
 
     public function index(): JsonResponse
     {
-        return response()->json(
-            SupportTicket::with(['employee.department', 'technician', 'category'])->get()
-        );
+        return response()->json($this->ticketService->all());
     }
 
     public function store(StoreSupportTicketRequest $request): JsonResponse|RedirectResponse
@@ -29,16 +28,14 @@ class SupportTicketController extends Controller
         }
 
         return response()->json(
-            $ticket->load(['employee.department', 'technician', 'category']),
+            $this->ticketService->find($ticket),
             201
         );
     }
 
     public function show(SupportTicket $supportTicket): JsonResponse
     {
-        return response()->json(
-            $supportTicket->load(['employee.department', 'technician', 'category'])
-        );
+        return response()->json($this->ticketService->find($supportTicket));
     }
 
     public function update(UpdateSupportTicketRequest $request, SupportTicket $supportTicket): JsonResponse|RedirectResponse
@@ -53,13 +50,17 @@ class SupportTicketController extends Controller
         }
 
         return response()->json(
-            $supportTicket->load(['employee.department', 'technician', 'category'])
+            $this->ticketService->find($supportTicket)
         );
     }
 
-    public function destroy(SupportTicket $supportTicket): JsonResponse
+    public function destroy(Request $request, SupportTicket $supportTicket): JsonResponse|RedirectResponse
     {
         $this->ticketService->delete($supportTicket);
+
+        if ($request->header('X-Inertia')) {
+            return redirect()->route('dashboard');
+        }
 
         return response()->json(status: 204);
     }

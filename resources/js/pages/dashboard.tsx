@@ -1,5 +1,5 @@
 import type { SharedData } from '@/types';
-import { Head, Link, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import {
     Bell,
     BriefcaseBusiness,
@@ -8,20 +8,30 @@ import {
     CheckCircle2,
     ChevronDown,
     ChevronRight,
-    CircleAlert,
     Clock3,
+    FileText,
     Headset,
     LayoutGrid,
+    LogOut,
+    Pencil,
     Plus,
     Search,
+    Settings,
     Tag,
     Ticket,
+    Trash2,
     UserCog,
     UserRound,
     Users,
     X,
 } from 'lucide-react';
 import { useState } from 'react';
+
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 
 const navItems = [
     { label: 'Dashboard', icon: LayoutGrid },
@@ -30,6 +40,8 @@ const navItems = [
     { label: 'Departments', icon: BriefcaseBusiness },
     { label: 'Categories', icon: Tag },
     { label: 'Technicians', icon: UserCog },
+    { label: 'Reports', icon: FileText },
+    { label: 'Settings', icon: Settings },
 ];
 
 type TicketFilter = 'All' | 'Open' | 'In Progress' | 'Resolved' | 'Closed' | 'High Priority';
@@ -70,19 +82,28 @@ type EmployeeFormData = {
 type TechnicianFormData = {
     name: string;
 };
+type DepartmentFormData = {
+    name: string;
+};
+type CategoryFormData = {
+    name: string;
+    description: string;
+};
 type DashboardPageProps = SharedData & {
     ticketStats: {
         total: number;
         open: number;
+        inProgress: number;
         resolved: number;
+        closed: number;
         highPriority: number;
     };
     recentTickets: DashboardTicket[];
     allTickets: DashboardTicket[];
-    employees: { id: number; name: string; department: string | null }[];
-    departments: { id: number; name: string }[];
-    categories: { id: number; name: string }[];
-    technicians: { id: number; name: string }[];
+    employees: { id: number; name: string; departmentId: number; department: string | null }[];
+    departments: { id: number; name: string; employees_count: number }[];
+    categories: { id: number; name: string; description: string | null; support_tickets_count: number }[];
+    technicians: { id: number; name: string; support_tickets_count: number }[];
 };
 
 const priorityStyles: Record<string, string> = {
@@ -113,9 +134,19 @@ export default function Dashboard() {
     const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
     const [searchQuery, setSearchQuery] = useState('');
     const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+    const [logoutOpen, setLogoutOpen] = useState(false);
     const [addTicketOpen, setAddTicketOpen] = useState(false);
     const [addEmployeeOpen, setAddEmployeeOpen] = useState(false);
     const [addTechnicianOpen, setAddTechnicianOpen] = useState(false);
+    const [addDepartmentOpen, setAddDepartmentOpen] = useState(false);
+    const [addCategoryOpen, setAddCategoryOpen] = useState(false);
+    const [editingEmployeeId, setEditingEmployeeId] = useState<number | null>(null);
+    const [editingCategoryId, setEditingCategoryId] = useState<number | null>(null);
+    const [departmentDeleteError, setDepartmentDeleteError] = useState<string | null>(null);
+    const [categoryDeleteError, setCategoryDeleteError] = useState<string | null>(null);
+    const [employeeDeleteError, setEmployeeDeleteError] = useState<string | null>(null);
+    const [technicianDeleteError, setTechnicianDeleteError] = useState<string | null>(null);
+    const [ticketDeleteError, setTicketDeleteError] = useState<string | null>(null);
     const ticketForm = useForm<TicketFormData>({
         employee_id: '',
         technician_id: '',
@@ -137,6 +168,13 @@ export default function Dashboard() {
     const technicianForm = useForm<TechnicianFormData>({
         name: '',
     });
+    const departmentForm = useForm<DepartmentFormData>({
+        name: '',
+    });
+    const categoryForm = useForm<CategoryFormData>({
+        name: '',
+        description: '',
+    });
     const visibleTickets = allTickets.filter((ticket) => {
         const matchesFilter =
             ticketFilter === 'All' || (ticketFilter === 'High Priority' ? ticket.priority === 'High' : ticket.status === ticketFilter);
@@ -156,21 +194,31 @@ export default function Dashboard() {
 
         return matchesFilter && searchText.includes(searchQuery.trim().toLowerCase());
     });
+    const normalizedQuery = searchQuery.trim().toLowerCase();
+    const visibleEmployees = employees.filter((employee) => `${employee.name} ${employee.department ?? ''}`.toLowerCase().includes(normalizedQuery));
+    const visibleTechnicians = technicians.filter((technician) => technician.name.toLowerCase().includes(normalizedQuery));
+    const visibleDepartments = departments.filter((department) => department.name.toLowerCase().includes(normalizedQuery));
+    const visibleCategories = categories.filter((category) =>
+        `${category.name} ${category.description ?? ''}`.toLowerCase().includes(normalizedQuery),
+    );
     const selectedTicket = allTickets.find((ticket) => ticket.id === selectedTicketId);
     const dashboardTicket =
         (selectedTicket && visibleTickets.some((ticket) => ticket.id === selectedTicket.id) ? selectedTicket : null) ?? visibleTickets[0] ?? null;
-    const statCards: { label: string; value: number; icon: typeof Ticket; tone: string; filter: TicketFilter }[] = [
-        { label: 'Total Tickets', value: ticketStats.total, icon: Ticket, tone: 'bg-blue-50 text-blue-600', filter: 'All' },
+    const statCards: { label: string; value: number; icon: typeof Ticket; tone: string; filter: TicketFilter | null }[] = [
         { label: 'Open', value: ticketStats.open, icon: Clock3, tone: 'bg-amber-50 text-amber-600', filter: 'Open' },
+        { label: 'In Progress', value: ticketStats.inProgress, icon: UserCog, tone: 'bg-sky-50 text-sky-600', filter: 'In Progress' },
         { label: 'Resolved', value: ticketStats.resolved, icon: CheckCircle2, tone: 'bg-emerald-50 text-emerald-600', filter: 'Resolved' },
-        {
-            label: 'High Priority',
-            value: ticketStats.highPriority,
-            icon: CircleAlert,
-            tone: 'bg-rose-50 text-rose-600',
-            filter: 'High Priority',
-        },
+        { label: 'Closed', value: ticketStats.closed, icon: Ticket, tone: 'bg-slate-100 text-slate-600', filter: 'Closed' },
+        { label: 'Employees', value: employees.length, icon: Users, tone: 'bg-teal-50 text-teal-700', filter: null },
+        { label: 'Technicians', value: technicians.length, icon: UserCog, tone: 'bg-green-50 text-green-700', filter: null },
     ];
+    const statusSummary = [
+        { label: 'Open', value: ticketStats.open, color: 'bg-amber-500' },
+        { label: 'In Progress', value: ticketStats.inProgress, color: 'bg-sky-500' },
+        { label: 'Resolved', value: ticketStats.resolved, color: 'bg-emerald-600' },
+        { label: 'Closed', value: ticketStats.closed, color: 'bg-slate-400' },
+    ];
+    const statusBarTotal = Math.max(ticketStats.total, 1);
     const openTicket = (ticket: DashboardTicket) => {
         updateForm.setData({
             technician_id: ticket.technicianId?.toString() ?? '',
@@ -184,8 +232,8 @@ export default function Dashboard() {
     return (
         <>
             <Head title="Dashboard" />
-            <div className="flex min-h-screen bg-[#f4f7fc] text-[#17233d]">
-                <aside className="sticky top-0 flex h-screen w-[76px] shrink-0 flex-col bg-[#102447] px-2 py-5 text-white shadow-xl md:w-[88px] xl:w-[220px] xl:px-4">
+            <div className="flex min-h-screen bg-[#f3f8f5] text-[#17233d]">
+                <aside className="sticky top-0 flex h-screen w-[76px] shrink-0 flex-col bg-emerald-950 px-2 py-5 text-white shadow-xl md:w-[88px] xl:w-[220px] xl:px-4">
                     <button
                         type="button"
                         onClick={() => {
@@ -195,7 +243,7 @@ export default function Dashboard() {
                         className="mb-8 flex items-center justify-center gap-3 rounded-xl px-1 py-2 text-left xl:justify-start xl:px-2"
                         aria-label="IT Helpdesk dashboard"
                     >
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#2563eb] text-white shadow-lg shadow-blue-950/25">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-lg shadow-emerald-950/25">
                             <Headset className="h-5 w-5" />
                         </div>
                         <span className="hidden text-lg font-bold tracking-tight xl:block">IT Helpdesk</span>
@@ -213,8 +261,8 @@ export default function Dashboard() {
                                 }}
                                 className={`flex w-full items-center justify-center gap-3 rounded-xl px-2.5 py-3 text-left text-sm font-medium transition xl:justify-start xl:px-3 ${
                                     activePage === label
-                                        ? 'bg-[#2563eb] text-white shadow-lg shadow-blue-950/20'
-                                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                                        ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-950/20'
+                                        : 'text-emerald-100/75 hover:bg-white/10 hover:text-white'
                                 }`}
                             >
                                 <Icon className="h-[18px] w-[18px] shrink-0" />
@@ -226,59 +274,64 @@ export default function Dashboard() {
 
                 <main className="min-w-0 flex-1 p-3 sm:p-5 xl:p-6">
                     <div className="mx-auto max-w-[1680px]">
-                        <header className="sticky top-0 z-20 mb-6 flex items-center gap-3 bg-[#f4f7fc]/95 py-1 backdrop-blur">
+                        <header className="sticky top-0 z-20 mb-6 flex items-center gap-3 bg-[#f3f8f5]/95 py-1 backdrop-blur">
                             <label className="relative max-w-xl min-w-0 flex-1">
                                 <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                                <input
+                                <Input
                                     type="search"
                                     aria-label="Search tickets"
                                     value={searchQuery}
                                     onChange={(event) => setSearchQuery(event.target.value)}
                                     placeholder="Search tickets, employees, or departments..."
-                                    className="h-10 w-full rounded-xl border border-[#dce4f1] bg-white pr-4 pl-10 text-sm text-slate-800 shadow-sm transition outline-none placeholder:text-slate-400 focus:border-blue-400 focus:ring-4 focus:ring-blue-100"
+                                    className="h-10 rounded-xl border-emerald-950/10 bg-white pr-4 pl-10 text-sm text-slate-800 shadow-sm placeholder:text-slate-400 focus-visible:ring-emerald-600"
                                 />
                             </label>
 
                             <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
                                 <span aria-label="Notifications" role="img" className="relative rounded-xl p-2 text-slate-500">
                                     <Bell className="h-5 w-5" />
-                                    <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-[#f4f7fc]" />
+                                    <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-[#f3f8f5]" />
                                 </span>
                                 <div className="relative">
                                     <button
                                         type="button"
                                         aria-expanded={profileMenuOpen}
                                         onClick={() => setProfileMenuOpen((open) => !open)}
-                                        className="flex items-center gap-2 rounded-full border border-[#e1e8f3] bg-white px-2.5 py-1.5 shadow-sm transition hover:border-blue-200 hover:bg-blue-50 sm:gap-2.5 sm:px-3"
+                                        className="flex items-center gap-2 rounded-full border border-emerald-950/10 bg-white px-2.5 py-1.5 shadow-sm transition hover:border-emerald-300 hover:bg-emerald-50 sm:gap-2.5 sm:px-3"
                                     >
-                                        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#dce8ff] text-xs font-bold text-[#23408d]">
+                                        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-100 text-xs font-bold text-emerald-800">
                                             {initials}
                                         </div>
                                         <span className="hidden max-w-32 truncate text-sm font-semibold text-slate-700 sm:block">{user.name}</span>
                                         <ChevronDown className="h-4 w-4 text-slate-500" />
                                     </button>
                                     {profileMenuOpen && (
-                                        <div className="absolute right-0 z-10 mt-2 w-48 rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
+                                        <div className="absolute right-0 z-50 mt-2 w-48 rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
                                             <Link
-                                                href="/settings/profile"
-                                                className="block rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
+                                                href={route('profile.edit')}
+                                                onClick={() => setProfileMenuOpen(false)}
+                                                className="block cursor-pointer rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
                                             >
                                                 Profile settings
                                             </Link>
                                             <Link
-                                                href="/settings/appearance"
-                                                className="block rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
+                                                href={route('appearance')}
+                                                onClick={() => setProfileMenuOpen(false)}
+                                                className="block cursor-pointer rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
                                             >
                                                 Appearance
                                             </Link>
-                                            <Link
-                                                href="/logout"
-                                                method="post"
-                                                as="button"
-                                                className="block w-full rounded-lg px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50"
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setProfileMenuOpen(false);
+                                                    setLogoutOpen(true);
+                                                }}
+                                                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50"
                                             >
+                                                <LogOut className="h-4 w-4" />
                                                 Logout
-                                            </Link>
+                                            </button>
                                         </div>
                                     )}
                                 </div>
@@ -289,7 +342,7 @@ export default function Dashboard() {
                             <>
                                 <section className="mb-5 flex flex-wrap items-end justify-between gap-3">
                                     <div>
-                                        <p className="mb-1 text-xs font-bold tracking-[0.18em] text-blue-600 uppercase">IT Helpdesk</p>
+                                        <p className="mb-1 text-xs font-bold tracking-[0.18em] text-emerald-700 uppercase">IT Helpdesk</p>
                                         <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Dashboard</h1>
                                         <p className="mt-1 text-sm text-slate-500">Overview of your support tickets.</p>
                                     </div>
@@ -298,17 +351,34 @@ export default function Dashboard() {
                                     </p>
                                 </section>
 
-                                <section className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
+                                <section className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-6">
                                     {statCards.map(({ label, value, icon: Icon, tone, filter }) => (
-                                        <button
+                                        <Card
                                             key={label}
-                                            type="button"
+                                            role="button"
+                                            tabIndex={0}
                                             onClick={() => {
-                                                setTicketFilter(filter);
-                                                setSelectedTicketId(null);
-                                                setActivePage('Tickets');
+                                                if (filter) {
+                                                    setTicketFilter(filter);
+                                                    setSelectedTicketId(null);
+                                                    setActivePage('Tickets');
+                                                } else {
+                                                    setActivePage(label);
+                                                }
                                             }}
-                                            className="rounded-2xl border border-[#e1e8f3] bg-white p-4 text-left shadow-[0_3px_12px_rgba(28,55,100,0.04)] transition hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-md sm:p-5"
+                                            onKeyDown={(event) => {
+                                                if (event.key === 'Enter' || event.key === ' ') {
+                                                    event.preventDefault();
+                                                    if (filter) {
+                                                        setTicketFilter(filter);
+                                                        setSelectedTicketId(null);
+                                                        setActivePage('Tickets');
+                                                    } else {
+                                                        setActivePage(label);
+                                                    }
+                                                }
+                                            }}
+                                            className="cursor-pointer rounded-2xl border-emerald-950/10 bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-md sm:p-5"
                                         >
                                             <div className="flex items-center justify-between">
                                                 <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${tone}`}>
@@ -317,16 +387,64 @@ export default function Dashboard() {
                                                 <span className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">{value}</span>
                                             </div>
                                             <p className="mt-3 text-xs font-medium text-slate-500 sm:text-sm">{label}</p>
-                                        </button>
+                                        </Card>
                                     ))}
                                 </section>
 
+                                <Card className="mb-5 rounded-2xl border-emerald-950/10 shadow-sm">
+                                    <CardHeader className="flex-row items-center justify-between space-y-0 pb-2">
+                                        <div>
+                                            <CardTitle className="text-base">Ticket Status Overview</CardTitle>
+                                            <p className="text-muted-foreground mt-1 text-sm">Current distribution of all support tickets.</p>
+                                        </div>
+                                        <Button variant="outline" size="sm" onClick={() => setActivePage('Reports')}>
+                                            View Reports
+                                            <ChevronRight className="h-4 w-4" />
+                                        </Button>
+                                    </CardHeader>
+                                    <CardContent className="pt-4">
+                                        <div
+                                            className="bg-muted flex h-3 overflow-hidden rounded-full"
+                                            role="img"
+                                            aria-label={`${ticketStats.total} tickets across four statuses`}
+                                        >
+                                            {statusSummary.map((status) => (
+                                                <div
+                                                    key={status.label}
+                                                    className={`${status.color} transition-all`}
+                                                    style={{ width: `${(status.value / statusBarTotal) * 100}%` }}
+                                                    title={`${status.label}: ${status.value}`}
+                                                />
+                                            ))}
+                                        </div>
+                                        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                                            {statusSummary.map((status) => (
+                                                <button
+                                                    key={status.label}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setTicketFilter(status.label as TicketFilter);
+                                                        setActivePage('Tickets');
+                                                    }}
+                                                    className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-left transition hover:bg-emerald-50"
+                                                >
+                                                    <span className="text-muted-foreground flex items-center gap-2 text-sm">
+                                                        <span className={`h-2.5 w-2.5 rounded-full ${status.color}`} />
+                                                        {status.label}
+                                                    </span>
+                                                    <span className="text-foreground text-sm font-semibold">{status.value}</span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </CardContent>
+                                </Card>
+
                                 <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
-                                    <section className="min-w-0 overflow-hidden rounded-2xl border border-[#e1e8f3] bg-white shadow-[0_3px_16px_rgba(28,55,100,0.05)]">
+                                    <section className="min-w-0 overflow-hidden rounded-2xl border border-[#dcebe1] bg-white shadow-[0_3px_16px_rgba(28,55,100,0.05)]">
                                         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-4 sm:px-5">
                                             <div>
                                                 <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
-                                                    <Ticket className="h-4 w-4 text-blue-600" />
+                                                    <Ticket className="h-4 w-4 text-emerald-700" />
                                                     Support Tickets
                                                 </h2>
                                                 <p className="mt-1 text-xs text-slate-500">
@@ -336,7 +454,7 @@ export default function Dashboard() {
                                             <button
                                                 type="button"
                                                 onClick={() => setAddTicketOpen(true)}
-                                                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:ring-4 focus:ring-blue-100"
+                                                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-800 focus:ring-4 focus:ring-emerald-100"
                                             >
                                                 <Plus className="h-4 w-4" />
                                                 New Ticket
@@ -360,7 +478,7 @@ export default function Dashboard() {
                                                             onClick={() => setTicketFilter(filter)}
                                                             className={`shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                                                                 ticketFilter === filter
-                                                                    ? 'bg-blue-600 text-white shadow-sm'
+                                                                    ? 'bg-emerald-700 text-white shadow-sm'
                                                                     : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
                                                             }`}
                                                         >
@@ -373,7 +491,7 @@ export default function Dashboard() {
 
                                         <div className="overflow-x-auto">
                                             <table className="w-full min-w-[720px] text-left text-xs">
-                                                <thead className="bg-[#f8faff] text-[10px] font-bold tracking-wide text-slate-500 uppercase">
+                                                <thead className="bg-[#f0fdf4] text-[10px] font-bold tracking-wide text-slate-500 uppercase">
                                                     <tr>
                                                         <th className="px-4 py-3">Ticket</th>
                                                         <th className="px-4 py-3">Employee</th>
@@ -397,8 +515,8 @@ export default function Dashboard() {
                                                                     openTicket(ticket);
                                                                 }
                                                             }}
-                                                            className={`cursor-pointer transition hover:bg-blue-50/60 ${
-                                                                dashboardTicket?.id === ticket.id ? 'bg-blue-50/70' : 'bg-white'
+                                                            className={`cursor-pointer transition hover:bg-emerald-50/60 ${
+                                                                dashboardTicket?.id === ticket.id ? 'bg-emerald-50/70' : 'bg-white'
                                                             }`}
                                                         >
                                                             <td className="px-4 py-3 font-bold text-slate-800">#{ticket.id}</td>
@@ -433,7 +551,7 @@ export default function Dashboard() {
                                                                         event.stopPropagation();
                                                                         openTicket(ticket);
                                                                     }}
-                                                                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold text-blue-600 hover:bg-blue-100"
+                                                                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold text-emerald-700 hover:bg-emerald-100"
                                                                 >
                                                                     View <ChevronRight className="h-3.5 w-3.5" />
                                                                 </button>
@@ -450,12 +568,12 @@ export default function Dashboard() {
                                         </div>
                                     </section>
 
-                                    <aside className="overflow-hidden rounded-2xl border border-[#e1e8f3] bg-white shadow-[0_3px_16px_rgba(28,55,100,0.05)]">
+                                    <aside className="overflow-hidden rounded-2xl border border-[#dcebe1] bg-white shadow-[0_3px_16px_rgba(28,55,100,0.05)]">
                                         {dashboardTicket ? (
                                             <>
                                                 <div className="flex items-center justify-between border-b border-slate-100 px-4 py-4">
                                                     <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                                                        <Ticket className="h-4 w-4 text-blue-600" />
+                                                        <Ticket className="h-4 w-4 text-emerald-700" />
                                                         Ticket Details
                                                     </h2>
                                                     {selectedTicketId !== null && (
@@ -496,7 +614,7 @@ export default function Dashboard() {
                                                                 <div key={stage} className="text-center">
                                                                     <div
                                                                         className={`mx-auto mb-1 flex h-6 w-6 items-center justify-center rounded-full ${
-                                                                            completed ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-400'
+                                                                            completed ? 'bg-emerald-700 text-white' : 'bg-slate-100 text-slate-400'
                                                                         }`}
                                                                     >
                                                                         <CheckCircle2 className="h-3.5 w-3.5" />
@@ -507,7 +625,7 @@ export default function Dashboard() {
                                                         })}
                                                     </div>
 
-                                                    <div className="rounded-xl bg-[#f7f9fd] p-3">
+                                                    <div className="rounded-xl bg-[#f0fdf4] p-3">
                                                         <h3 className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold tracking-wide text-slate-500 uppercase">
                                                             <Ticket className="h-3.5 w-3.5" /> Description
                                                         </h3>
@@ -517,7 +635,7 @@ export default function Dashboard() {
                                                     </div>
 
                                                     {dashboardTicket.resolutionNotes && (
-                                                        <div className="rounded-xl bg-[#f7f9fd] p-3">
+                                                        <div className="rounded-xl bg-[#f0fdf4] p-3">
                                                             <h3 className="mb-1.5 text-[10px] font-bold tracking-wide text-slate-500 uppercase">
                                                                 Resolution Notes
                                                             </h3>
@@ -588,7 +706,7 @@ export default function Dashboard() {
                                                                 openTicket(dashboardTicket);
                                                                 setActivePage('Tickets');
                                                             }}
-                                                            className="w-full rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-blue-700 focus:ring-4 focus:ring-blue-100"
+                                                            className="w-full rounded-lg bg-emerald-700 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-800 focus:ring-4 focus:ring-emerald-100"
                                                         >
                                                             Manage Ticket
                                                         </button>
@@ -612,7 +730,7 @@ export default function Dashboard() {
                                         <button
                                             type="button"
                                             onClick={() => setSelectedTicketId(null)}
-                                            className="mb-5 text-sm font-medium text-[#2a4d92] hover:underline"
+                                            className="mb-5 text-sm font-medium text-[#047857] hover:underline"
                                         >
                                             ← Back to {activePage}
                                         </button>
@@ -641,7 +759,7 @@ export default function Dashboard() {
                                             </div>
                                         </dl>
                                         {selectedTicket.resolutionNotes && (
-                                            <div className="mt-5 rounded-xl bg-[#f4f7ff] p-4">
+                                            <div className="mt-5 rounded-xl bg-[#f0fdf4] p-4">
                                                 <h2 className="text-sm font-semibold text-slate-600">Resolution notes</h2>
                                                 <p className="mt-1 whitespace-pre-wrap text-slate-800">{selectedTicket.resolutionNotes}</p>
                                             </div>
@@ -729,7 +847,7 @@ export default function Dashboard() {
                                                 <button
                                                     type="submit"
                                                     disabled={updateForm.processing}
-                                                    className="rounded-xl bg-[#3158a5] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#27498d] disabled:cursor-not-allowed disabled:opacity-50"
+                                                    className="rounded-xl bg-[#047857] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#065f46] disabled:cursor-not-allowed disabled:opacity-50"
                                                 >
                                                     {updateForm.processing ? 'Saving…' : 'Save Changes'}
                                                 </button>
@@ -741,47 +859,95 @@ export default function Dashboard() {
                                         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
                                             <div>
                                                 <h1 className="text-3xl font-bold text-slate-800">Tickets</h1>
-                                                <p className="mt-1 text-slate-500">Showing {ticketFilter.toLowerCase()} tickets</p>
+                                                <p className="mt-1 text-slate-500">
+                                                    Showing {visibleTickets.length} {ticketFilter.toLowerCase()} tickets
+                                                </p>
                                             </div>
                                             {ticketFilter !== 'All' && (
                                                 <button
                                                     type="button"
                                                     onClick={() => setTicketFilter('All')}
-                                                    className="text-sm font-medium text-[#2a4d92] hover:underline"
+                                                    className="text-sm font-medium text-emerald-700 hover:underline"
                                                 >
                                                     Clear filter
                                                 </button>
                                             )}
-                                            <button
-                                                type="button"
-                                                onClick={() => setAddTicketOpen(true)}
-                                                className="inline-flex items-center gap-2 rounded-xl bg-[#3158a5] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#27498d]"
-                                            >
+                                            <Button onClick={() => setAddTicketOpen(true)} className="rounded-xl bg-emerald-700 hover:bg-emerald-800">
                                                 <Plus className="h-4 w-4" />
                                                 Add Ticket
-                                            </button>
+                                            </Button>
                                         </div>
-                                        <div className="divide-y divide-[#edf2fb]">
-                                            {visibleTickets.map((ticket) => (
-                                                <button
-                                                    key={ticket.id}
-                                                    type="button"
-                                                    onClick={() => openTicket(ticket)}
-                                                    className="flex w-full items-center justify-between gap-4 px-2 py-4 text-left hover:bg-[#f3f7ff]"
-                                                >
-                                                    <span>
-                                                        <span className="block font-semibold text-slate-800">
-                                                            {ticket.id} · {ticket.category}
-                                                        </span>
-                                                        <span className="mt-1 block text-sm text-slate-500">{ticket.createdAt}</span>
-                                                    </span>
-                                                    <span className={`rounded-full px-3 py-1 text-sm font-semibold ${statusStyles[ticket.status]}`}>
-                                                        {ticket.status}
-                                                    </span>
-                                                </button>
-                                            ))}
+                                        {ticketDeleteError && (
+                                            <p role="alert" className="mb-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">
+                                                {ticketDeleteError}
+                                            </p>
+                                        )}
+                                        <div className="overflow-x-auto rounded-xl border border-emerald-950/10">
+                                            <table className="min-w-[900px] divide-y divide-emerald-950/10 bg-white text-left text-sm">
+                                                <thead className="bg-emerald-50/70 text-xs font-semibold tracking-wide text-slate-600 uppercase">
+                                                    <tr>
+                                                        <th className="px-4 py-3">Ticket</th>
+                                                        <th className="px-4 py-3">Employee</th>
+                                                        <th className="px-4 py-3">Category</th>
+                                                        <th className="px-4 py-3">Priority</th>
+                                                        <th className="px-4 py-3">Technician</th>
+                                                        <th className="px-4 py-3">Status</th>
+                                                        <th className="px-4 py-3 text-right">Actions</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-emerald-950/5 text-slate-700">
+                                                    {visibleTickets.map((ticket) => (
+                                                        <tr key={ticket.id} className="hover:bg-emerald-50/40">
+                                                            <td className="px-4 py-3 font-semibold">#{ticket.id}</td>
+                                                            <td className="px-4 py-3">{ticket.employee ?? 'Unknown employee'}</td>
+                                                            <td className="px-4 py-3">{ticket.category}</td>
+                                                            <td className="px-4 py-3">
+                                                                <Badge variant="outline" className={priorityStyles[ticket.priority]}>
+                                                                    {ticket.priority}
+                                                                </Badge>
+                                                            </td>
+                                                            <td className="px-4 py-3">{ticket.technician ?? 'Unassigned'}</td>
+                                                            <td className="px-4 py-3">
+                                                                <Badge variant="outline" className={statusStyles[ticket.status]}>
+                                                                    {ticket.status}
+                                                                </Badge>
+                                                            </td>
+                                                            <td className="px-4 py-3 text-right">
+                                                                <div className="flex justify-end gap-1">
+                                                                    <Button variant="ghost" size="sm" onClick={() => openTicket(ticket)}>
+                                                                        View
+                                                                    </Button>
+                                                                    {ticket.status !== 'Closed' && (
+                                                                        <Button
+                                                                            variant="ghost"
+                                                                            size="icon"
+                                                                            aria-label={`Delete ticket ${ticket.id}`}
+                                                                            onClick={() => {
+                                                                                if (!window.confirm(`Delete ticket #${ticket.id}?`)) {
+                                                                                    return;
+                                                                                }
+
+                                                                                setTicketDeleteError(null);
+                                                                                router.delete(route('support-tickets.destroy', ticket.id), {
+                                                                                    preserveScroll: true,
+                                                                                    onError: (errors) =>
+                                                                                        setTicketDeleteError(
+                                                                                            errors.ticket_status ?? 'Unable to delete this ticket.',
+                                                                                        ),
+                                                                                });
+                                                                            }}
+                                                                        >
+                                                                            <Trash2 className="h-4 w-4 text-rose-600" />
+                                                                        </Button>
+                                                                    )}
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
                                             {visibleTickets.length === 0 && (
-                                                <p className="py-8 text-center text-slate-500">No tickets match this filter.</p>
+                                                <p className="py-8 text-center text-sm text-slate-500">No tickets match this filter.</p>
                                             )}
                                         </div>
                                     </>
@@ -792,42 +958,91 @@ export default function Dashboard() {
                                                 <h1 className="text-3xl font-bold text-slate-800">Employees</h1>
                                                 <p className="mt-1 text-slate-500">Employees registered in the helpdesk system.</p>
                                             </div>
-                                            <span className="rounded-full bg-[#dfe8ff] px-3 py-1 text-sm font-semibold text-[#2f4d93]">
+                                            <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm font-semibold text-emerald-800">
                                                 {employees.length} {employees.length === 1 ? 'employee' : 'employees'}
                                             </span>
-                                            <button
-                                                type="button"
-                                                onClick={() => setAddEmployeeOpen(true)}
-                                                className="inline-flex items-center gap-2 rounded-xl bg-[#3158a5] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#27498d]"
+                                            <Button
+                                                onClick={() => {
+                                                    employeeForm.reset();
+                                                    setEditingEmployeeId(null);
+                                                    setAddEmployeeOpen(true);
+                                                }}
+                                                className="rounded-xl bg-emerald-700 hover:bg-emerald-800"
                                             >
                                                 <Plus className="h-4 w-4" />
                                                 Add Employee
-                                            </button>
+                                            </Button>
                                         </div>
-                                        {employees.length > 0 ? (
-                                            <div className="overflow-hidden rounded-xl border border-[#dfe8f5]">
-                                                <table className="min-w-full divide-y divide-[#dfe8f5] bg-white text-left">
-                                                    <thead className="bg-[#f5f8ff] text-sm font-semibold text-slate-700">
+                                        {employeeDeleteError && (
+                                            <p role="alert" className="mb-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">
+                                                {employeeDeleteError}
+                                            </p>
+                                        )}
+                                        {visibleEmployees.length > 0 ? (
+                                            <div className="overflow-hidden rounded-xl border border-[#dcebe1]">
+                                                <table className="min-w-full divide-y divide-[#dcebe1] bg-white text-left">
+                                                    <thead className="bg-emerald-50/70 text-sm font-semibold text-slate-700">
                                                         <tr>
                                                             <th className="px-4 py-3">Employee ID</th>
                                                             <th className="px-4 py-3">Name</th>
                                                             <th className="px-4 py-3">Department</th>
+                                                            <th className="px-4 py-3 text-right">Actions</th>
                                                         </tr>
                                                     </thead>
-                                                    <tbody className="divide-y divide-[#edf2fb] text-sm text-slate-700">
-                                                        {employees.map((employee) => (
-                                                            <tr key={employee.id} className="hover:bg-[#f9fbff]">
+                                                    <tbody className="divide-y divide-[#e8f2eb] text-sm text-slate-700">
+                                                        {visibleEmployees.map((employee) => (
+                                                            <tr key={employee.id} className="hover:bg-[#f6fcf8]">
                                                                 <td className="px-4 py-3 font-medium">#{employee.id}</td>
                                                                 <td className="px-4 py-3">{employee.name}</td>
                                                                 <td className="px-4 py-3">{employee.department ?? 'No department assigned'}</td>
+                                                                <td className="px-4 py-3 text-right">
+                                                                    <Button
+                                                                        variant="ghost"
+                                                                        size="icon"
+                                                                        aria-label={`Edit employee ${employee.name}`}
+                                                                        onClick={() => {
+                                                                            employeeForm.setData({
+                                                                                name: employee.name,
+                                                                                department_id: employee.departmentId.toString(),
+                                                                            });
+                                                                            setEditingEmployeeId(employee.id);
+                                                                            setAddEmployeeOpen(true);
+                                                                        }}
+                                                                    >
+                                                                        <Pencil className="h-4 w-4 text-emerald-700" />
+                                                                    </Button>
+                                                                    <Button
+                                                                        variant="ghost"
+                                                                        size="icon"
+                                                                        aria-label={`Delete employee ${employee.name}`}
+                                                                        onClick={() => {
+                                                                            if (!window.confirm(`Delete employee "${employee.name}"?`)) {
+                                                                                return;
+                                                                            }
+
+                                                                            setEmployeeDeleteError(null);
+                                                                            router.delete(route('employees.destroy', employee.id), {
+                                                                                preserveScroll: true,
+                                                                                onError: (errors) =>
+                                                                                    setEmployeeDeleteError(
+                                                                                        errors.employee ?? 'Unable to delete this employee.',
+                                                                                    ),
+                                                                            });
+                                                                        }}
+                                                                    >
+                                                                        <Trash2 className="h-4 w-4 text-rose-600" />
+                                                                    </Button>
+                                                                </td>
                                                             </tr>
                                                         ))}
                                                     </tbody>
                                                 </table>
                                             </div>
                                         ) : (
-                                            <div className="rounded-xl bg-[#f4f7ff] p-8 text-center">
-                                                <p className="font-medium text-slate-700">No employee records to display.</p>
+                                            <div className="rounded-xl bg-emerald-50 p-8 text-center">
+                                                <p className="font-medium text-slate-700">
+                                                    {searchQuery ? 'No employees match your search.' : 'No employee records to display.'}
+                                                </p>
                                             </div>
                                         )}
                                     </>
@@ -838,47 +1053,375 @@ export default function Dashboard() {
                                                 <h1 className="text-3xl font-bold text-slate-800">Technicians</h1>
                                                 <p className="mt-1 text-slate-500">Technicians available to handle support tickets.</p>
                                             </div>
-                                            <span className="rounded-full bg-[#dfe8ff] px-3 py-1 text-sm font-semibold text-[#2f4d93]">
+                                            <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm font-semibold text-emerald-800">
                                                 {technicians.length} {technicians.length === 1 ? 'technician' : 'technicians'}
                                             </span>
-                                            <button
-                                                type="button"
+                                            <Button
                                                 onClick={() => setAddTechnicianOpen(true)}
-                                                className="inline-flex items-center gap-2 rounded-xl bg-[#3158a5] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#27498d]"
+                                                className="rounded-xl bg-emerald-700 hover:bg-emerald-800"
                                             >
                                                 <Plus className="h-4 w-4" />
                                                 Add Technician
-                                            </button>
+                                            </Button>
                                         </div>
-                                        {technicians.length > 0 ? (
-                                            <div className="overflow-hidden rounded-xl border border-[#dfe8f5]">
-                                                <table className="min-w-full divide-y divide-[#dfe8f5] bg-white text-left">
-                                                    <thead className="bg-[#f5f8ff] text-sm font-semibold text-slate-700">
+                                        {technicianDeleteError && (
+                                            <p role="alert" className="mb-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">
+                                                {technicianDeleteError}
+                                            </p>
+                                        )}
+                                        {visibleTechnicians.length > 0 ? (
+                                            <div className="overflow-hidden rounded-xl border border-[#dcebe1]">
+                                                <table className="min-w-full divide-y divide-[#dcebe1] bg-white text-left">
+                                                    <thead className="bg-emerald-50/70 text-sm font-semibold text-slate-700">
                                                         <tr>
                                                             <th className="px-4 py-3">Technician ID</th>
                                                             <th className="px-4 py-3">Name</th>
+                                                            <th className="px-4 py-3">Assigned tickets</th>
+                                                            <th className="px-4 py-3 text-right">Actions</th>
                                                         </tr>
                                                     </thead>
-                                                    <tbody className="divide-y divide-[#edf2fb] text-sm text-slate-700">
-                                                        {technicians.map((technician) => (
-                                                            <tr key={technician.id} className="hover:bg-[#f9fbff]">
+                                                    <tbody className="divide-y divide-[#e8f2eb] text-sm text-slate-700">
+                                                        {visibleTechnicians.map((technician) => (
+                                                            <tr key={technician.id} className="hover:bg-[#f6fcf8]">
                                                                 <td className="px-4 py-3 font-medium">#{technician.id}</td>
                                                                 <td className="px-4 py-3">{technician.name}</td>
+                                                                <td className="px-4 py-3">{technician.support_tickets_count}</td>
+                                                                <td className="px-4 py-3 text-right">
+                                                                    <Button
+                                                                        variant="ghost"
+                                                                        size="icon"
+                                                                        aria-label={`Delete technician ${technician.name}`}
+                                                                        disabled={technician.support_tickets_count > 0}
+                                                                        onClick={() => {
+                                                                            if (!window.confirm(`Delete technician "${technician.name}"?`)) {
+                                                                                return;
+                                                                            }
+
+                                                                            setTechnicianDeleteError(null);
+                                                                            router.delete(route('technicians.destroy', technician.id), {
+                                                                                preserveScroll: true,
+                                                                                onError: (errors) =>
+                                                                                    setTechnicianDeleteError(
+                                                                                        errors.technician ?? 'Unable to delete this technician.',
+                                                                                    ),
+                                                                            });
+                                                                        }}
+                                                                    >
+                                                                        <Trash2 className="h-4 w-4 text-rose-600" />
+                                                                    </Button>
+                                                                </td>
                                                             </tr>
                                                         ))}
                                                     </tbody>
                                                 </table>
                                             </div>
                                         ) : (
-                                            <div className="rounded-xl bg-[#f4f7ff] p-8 text-center">
-                                                <p className="font-medium text-slate-700">No technician records to display.</p>
+                                            <div className="rounded-xl bg-emerald-50 p-8 text-center">
+                                                <p className="font-medium text-slate-700">
+                                                    {searchQuery ? 'No technicians match your search.' : 'No technician records to display.'}
+                                                </p>
                                             </div>
                                         )}
+                                    </>
+                                ) : activePage === 'Departments' ? (
+                                    <>
+                                        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+                                            <div>
+                                                <h1 className="text-3xl font-bold text-slate-800">Departments</h1>
+                                                <p className="mt-1 text-slate-500">Departments registered in the helpdesk system.</p>
+                                            </div>
+                                            <Button
+                                                onClick={() => setAddDepartmentOpen(true)}
+                                                className="rounded-xl bg-emerald-700 hover:bg-emerald-800"
+                                            >
+                                                <Plus className="h-4 w-4" />
+                                                Add Department
+                                            </Button>
+                                            <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm font-semibold text-emerald-800">
+                                                {departments.length} {departments.length === 1 ? 'department' : 'departments'}
+                                            </span>
+                                        </div>
+                                        {departmentDeleteError && (
+                                            <p role="alert" className="mb-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">
+                                                {departmentDeleteError}
+                                            </p>
+                                        )}
+                                        {visibleDepartments.length > 0 ? (
+                                            <div className="overflow-hidden rounded-xl border border-[#dcebe1]">
+                                                <table className="min-w-full divide-y divide-[#dcebe1] bg-white text-left">
+                                                    <thead className="bg-emerald-50/70 text-sm font-semibold text-slate-700">
+                                                        <tr>
+                                                            <th className="px-4 py-3">No.</th>
+                                                            <th className="px-4 py-3">Department name</th>
+                                                            <th className="px-4 py-3">Employees</th>
+                                                            <th className="px-4 py-3 text-right">Actions</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-[#e8f2eb] text-sm text-slate-700">
+                                                        {visibleDepartments.map((department, index) => (
+                                                            <tr key={department.id} className="hover:bg-[#f6fcf8]">
+                                                                <td className="px-4 py-3 font-medium">{index + 1}</td>
+                                                                <td className="px-4 py-3">{department.name}</td>
+                                                                <td className="px-4 py-3">{department.employees_count}</td>
+                                                                <td className="px-4 py-3 text-right">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            if (!window.confirm(`Delete "${department.name}"?`)) {
+                                                                                return;
+                                                                            }
+
+                                                                            setDepartmentDeleteError(null);
+                                                                            router.delete(route('departments.destroy', department.id), {
+                                                                                preserveScroll: true,
+                                                                                onError: (errors) =>
+                                                                                    setDepartmentDeleteError(
+                                                                                        errors.department ?? 'Unable to delete this department.',
+                                                                                    ),
+                                                                            });
+                                                                        }}
+                                                                        className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50"
+                                                                    >
+                                                                        <Trash2 className="h-4 w-4" />
+                                                                        Delete
+                                                                    </button>
+                                                                </td>
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        ) : (
+                                            <div className="rounded-xl bg-emerald-50 p-8 text-center">
+                                                <p className="font-medium text-slate-700">
+                                                    {searchQuery ? 'No departments match your search.' : 'No department records to display.'}
+                                                </p>
+                                            </div>
+                                        )}
+                                    </>
+                                ) : activePage === 'Categories' ? (
+                                    <>
+                                        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+                                            <div>
+                                                <h1 className="text-3xl font-bold text-slate-800">Categories</h1>
+                                                <p className="mt-1 text-slate-500">Issue categories available for support tickets.</p>
+                                            </div>
+                                            <Button
+                                                onClick={() => {
+                                                    categoryForm.reset();
+                                                    setEditingCategoryId(null);
+                                                    setAddCategoryOpen(true);
+                                                }}
+                                                className="rounded-xl bg-emerald-700 hover:bg-emerald-800"
+                                            >
+                                                <Plus className="h-4 w-4" />
+                                                Add Category
+                                            </Button>
+                                            <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm font-semibold text-emerald-800">
+                                                {categories.length} {categories.length === 1 ? 'category' : 'categories'}
+                                            </span>
+                                        </div>
+                                        {categoryDeleteError && (
+                                            <p role="alert" className="mb-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">
+                                                {categoryDeleteError}
+                                            </p>
+                                        )}
+                                        {visibleCategories.length > 0 ? (
+                                            <div className="overflow-hidden rounded-xl border border-[#dcebe1]">
+                                                <table className="min-w-[700px] divide-y divide-[#dcebe1] bg-white text-left">
+                                                    <thead className="bg-emerald-50/70 text-sm font-semibold text-slate-700">
+                                                        <tr>
+                                                            <th className="px-4 py-3">No.</th>
+                                                            <th className="px-4 py-3">Category name</th>
+                                                            <th className="px-4 py-3">Description</th>
+                                                            <th className="px-4 py-3">Tickets</th>
+                                                            <th className="px-4 py-3 text-right">Actions</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-[#e8f2eb] text-sm text-slate-700">
+                                                        {visibleCategories.map((category, index) => (
+                                                            <tr key={category.id} className="hover:bg-[#f6fcf8]">
+                                                                <td className="px-4 py-3 font-medium">{index + 1}</td>
+                                                                <td className="px-4 py-3">{category.name}</td>
+                                                                <td className="max-w-md px-4 py-3 text-slate-500">
+                                                                    {category.description || 'No description provided.'}
+                                                                </td>
+                                                                <td className="px-4 py-3">
+                                                                    <Badge variant="secondary">{category.support_tickets_count}</Badge>
+                                                                </td>
+                                                                <td className="px-4 py-3 text-right">
+                                                                    <Button
+                                                                        variant="ghost"
+                                                                        size="icon"
+                                                                        aria-label={`Edit category ${category.name}`}
+                                                                        onClick={() => {
+                                                                            categoryForm.setData({
+                                                                                name: category.name,
+                                                                                description: category.description ?? '',
+                                                                            });
+                                                                            setEditingCategoryId(category.id);
+                                                                            setAddCategoryOpen(true);
+                                                                        }}
+                                                                    >
+                                                                        <Pencil className="h-4 w-4 text-emerald-700" />
+                                                                    </Button>
+                                                                    <Button
+                                                                        variant="ghost"
+                                                                        size="icon"
+                                                                        aria-label={`Delete category ${category.name}`}
+                                                                        disabled={category.support_tickets_count > 0}
+                                                                        onClick={() => {
+                                                                            if (!window.confirm(`Delete category "${category.name}"?`)) {
+                                                                                return;
+                                                                            }
+
+                                                                            setCategoryDeleteError(null);
+                                                                            router.delete(route('categories.destroy', category.id), {
+                                                                                preserveScroll: true,
+                                                                                onError: (errors) =>
+                                                                                    setCategoryDeleteError(
+                                                                                        errors.category ?? 'Unable to delete this category.',
+                                                                                    ),
+                                                                            });
+                                                                        }}
+                                                                    >
+                                                                        <Trash2 className="h-4 w-4 text-rose-600" />
+                                                                    </Button>
+                                                                </td>
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        ) : (
+                                            <div className="rounded-xl bg-emerald-50 p-8 text-center">
+                                                <p className="font-medium text-slate-700">
+                                                    {searchQuery ? 'No categories match your search.' : 'No category records to display.'}
+                                                </p>
+                                            </div>
+                                        )}
+                                    </>
+                                ) : activePage === 'Reports' ? (
+                                    <>
+                                        <div className="mb-6">
+                                            <p className="mb-1 text-xs font-bold tracking-[0.18em] text-emerald-700 uppercase">Analytics</p>
+                                            <h1 className="text-3xl font-bold text-slate-800">Reports</h1>
+                                            <p className="mt-1 text-slate-500">Ticket status and technician workload overview.</p>
+                                        </div>
+                                        <div className="grid gap-5 xl:grid-cols-2">
+                                            <Card className="rounded-2xl border-emerald-950/10 shadow-sm">
+                                                <CardHeader>
+                                                    <CardTitle className="text-lg">Ticket Status Overview</CardTitle>
+                                                </CardHeader>
+                                                <CardContent className="space-y-5">
+                                                    {statusSummary.map((status) => (
+                                                        <div key={status.label}>
+                                                            <div className="mb-2 flex items-center justify-between text-sm">
+                                                                <span className="font-medium text-slate-700">{status.label}</span>
+                                                                <span className="text-muted-foreground">
+                                                                    {status.value} ticket{status.value === 1 ? '' : 's'}
+                                                                </span>
+                                                            </div>
+                                                            <div className="bg-muted h-2.5 overflow-hidden rounded-full">
+                                                                <div
+                                                                    className={`h-full rounded-full ${status.color}`}
+                                                                    style={{ width: `${(status.value / statusBarTotal) * 100}%` }}
+                                                                />
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                    <div className="border-t pt-4 text-sm font-semibold text-slate-700">
+                                                        Total tickets <span className="float-right">{ticketStats.total}</span>
+                                                    </div>
+                                                </CardContent>
+                                            </Card>
+                                            <Card className="rounded-2xl border-emerald-950/10 shadow-sm">
+                                                <CardHeader>
+                                                    <CardTitle className="text-lg">Technician Performance</CardTitle>
+                                                    <p className="text-muted-foreground text-sm">Tickets currently assigned to each technician.</p>
+                                                </CardHeader>
+                                                <CardContent>
+                                                    {technicians.length > 0 ? (
+                                                        <div className="space-y-5">
+                                                            {[...technicians]
+                                                                .sort((left, right) => right.support_tickets_count - left.support_tickets_count)
+                                                                .map((technician) => (
+                                                                    <div key={technician.id}>
+                                                                        <div className="mb-2 flex items-center justify-between text-sm">
+                                                                            <span className="font-medium text-slate-700">{technician.name}</span>
+                                                                            <span className="text-muted-foreground">
+                                                                                {technician.support_tickets_count} assigned
+                                                                            </span>
+                                                                        </div>
+                                                                        <div className="bg-muted h-2.5 overflow-hidden rounded-full">
+                                                                            <div
+                                                                                className="h-full rounded-full bg-emerald-600"
+                                                                                style={{
+                                                                                    width: `${(technician.support_tickets_count / Math.max(...technicians.map((item) => item.support_tickets_count), 1)) * 100}%`,
+                                                                                }}
+                                                                            />
+                                                                        </div>
+                                                                    </div>
+                                                                ))}
+                                                        </div>
+                                                    ) : (
+                                                        <p className="text-muted-foreground rounded-xl bg-emerald-50 p-6 text-center text-sm">
+                                                            Add technicians to view workload reports.
+                                                        </p>
+                                                    )}
+                                                </CardContent>
+                                            </Card>
+                                        </div>
+                                    </>
+                                ) : activePage === 'Settings' ? (
+                                    <>
+                                        <div className="mb-6">
+                                            <p className="mb-1 text-xs font-bold tracking-[0.18em] text-emerald-700 uppercase">Workspace</p>
+                                            <h1 className="text-3xl font-bold text-slate-800">Settings</h1>
+                                            <p className="mt-1 text-slate-500">Manage your profile, password, and appearance.</p>
+                                        </div>
+                                        <div className="grid gap-4 md:grid-cols-3">
+                                            {[
+                                                {
+                                                    title: 'Profile',
+                                                    description: 'Update your name and email address.',
+                                                    href: route('profile.edit'),
+                                                    icon: UserRound,
+                                                },
+                                                {
+                                                    title: 'Password',
+                                                    description: 'Change your account password.',
+                                                    href: route('password.edit'),
+                                                    icon: UserCog,
+                                                },
+                                                {
+                                                    title: 'Appearance',
+                                                    description: 'Choose your display preferences.',
+                                                    href: route('appearance'),
+                                                    icon: Settings,
+                                                },
+                                            ].map(({ title, description, href, icon: Icon }) => (
+                                                <Link
+                                                    key={title}
+                                                    href={href}
+                                                    className="group rounded-2xl border border-emerald-950/10 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-md"
+                                                >
+                                                    <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                                                        <Icon className="h-5 w-5" />
+                                                    </span>
+                                                    <h2 className="mt-4 font-semibold text-slate-800">{title}</h2>
+                                                    <p className="text-muted-foreground mt-1 text-sm">{description}</p>
+                                                    <span className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-emerald-700">
+                                                        Manage <ChevronRight className="h-4 w-4" />
+                                                    </span>
+                                                </Link>
+                                            ))}
+                                        </div>
                                     </>
                                 ) : (
                                     <>
                                         <h1 className="text-3xl font-bold text-slate-800">{activePage}</h1>
-                                        <div className="mt-6 rounded-xl bg-[#f4f7ff] p-8 text-center">
+                                        <div className="mt-6 rounded-xl bg-[#f0fdf4] p-8 text-center">
                                             <p className="font-medium text-slate-700">No {activePage.toLowerCase()} records to display.</p>
                                         </div>
                                     </>
@@ -1023,7 +1566,7 @@ export default function Dashboard() {
                                 <button
                                     type="submit"
                                     disabled={ticketForm.processing || employees.length === 0 || categories.length === 0}
-                                    className="rounded-xl bg-[#3158a5] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#27498d] disabled:cursor-not-allowed disabled:opacity-50"
+                                    className="rounded-xl bg-[#047857] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#065f46] disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                     {ticketForm.processing ? 'Creating…' : 'Create Ticket'}
                                 </button>
@@ -1043,13 +1586,17 @@ export default function Dashboard() {
                         <div className="mb-6 flex items-start justify-between gap-4">
                             <div>
                                 <h2 id="add-employee-title" className="text-2xl font-bold text-slate-800">
-                                    Add employee
+                                    {editingEmployeeId === null ? 'Add employee' : 'Edit employee'}
                                 </h2>
                                 <p className="mt-1 text-sm text-slate-500">Enter the employee name and department.</p>
                             </div>
                             <button
                                 type="button"
-                                onClick={() => setAddEmployeeOpen(false)}
+                                onClick={() => {
+                                    setAddEmployeeOpen(false);
+                                    setEditingEmployeeId(null);
+                                    employeeForm.reset();
+                                }}
                                 className="rounded-lg px-3 py-1 text-2xl leading-none text-slate-500 hover:bg-slate-100"
                                 aria-label="Close form"
                             >
@@ -1064,25 +1611,31 @@ export default function Dashboard() {
                         <form
                             onSubmit={(event) => {
                                 event.preventDefault();
-                                employeeForm.post('/employees', {
+                                const options = {
                                     preserveScroll: true,
                                     onSuccess: () => {
                                         employeeForm.reset();
                                         setAddEmployeeOpen(false);
+                                        setEditingEmployeeId(null);
                                     },
-                                });
+                                };
+
+                                if (editingEmployeeId !== null) {
+                                    employeeForm.put(route('employees.update', editingEmployeeId), options);
+                                } else {
+                                    employeeForm.post(route('employees.store'), options);
+                                }
                             }}
                             className="space-y-4"
                         >
                             <label className="block text-sm font-medium text-slate-700">
                                 Employee name
-                                <input
-                                    type="text"
+                                <Input
                                     value={employeeForm.data.name}
                                     onChange={(event) => employeeForm.setData('name', event.target.value)}
                                     maxLength={255}
                                     required
-                                    className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal"
+                                    className="mt-1.5"
                                 />
                                 {employeeForm.errors.name && <span className="mt-1 block text-xs text-red-600">{employeeForm.errors.name}</span>}
                             </label>
@@ -1106,20 +1659,24 @@ export default function Dashboard() {
                                 )}
                             </label>
                             <div className="flex justify-end gap-3 pt-2">
-                                <button
+                                <Button
                                     type="button"
-                                    onClick={() => setAddEmployeeOpen(false)}
-                                    className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                                    variant="outline"
+                                    onClick={() => {
+                                        setAddEmployeeOpen(false);
+                                        setEditingEmployeeId(null);
+                                        employeeForm.reset();
+                                    }}
                                 >
                                     Cancel
-                                </button>
-                                <button
+                                </Button>
+                                <Button
                                     type="submit"
                                     disabled={employeeForm.processing || departments.length === 0}
-                                    className="rounded-xl bg-[#3158a5] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#27498d] disabled:cursor-not-allowed disabled:opacity-50"
+                                    className="bg-emerald-700 hover:bg-emerald-800"
                                 >
-                                    {employeeForm.processing ? 'Saving…' : 'Save Employee'}
-                                </button>
+                                    {employeeForm.processing ? 'Saving…' : editingEmployeeId === null ? 'Save Employee' : 'Save Changes'}
+                                </Button>
                             </div>
                         </form>
                     </section>
@@ -1185,7 +1742,7 @@ export default function Dashboard() {
                                 <button
                                     type="submit"
                                     disabled={technicianForm.processing}
-                                    className="rounded-xl bg-[#3158a5] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#27498d] disabled:cursor-not-allowed disabled:opacity-50"
+                                    className="rounded-xl bg-[#047857] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#065f46] disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                     {technicianForm.processing ? 'Saving…' : 'Save Technician'}
                                 </button>
@@ -1194,6 +1751,175 @@ export default function Dashboard() {
                     </section>
                 </div>
             )}
+            {addDepartmentOpen && (
+                <div className="fixed inset-0 z-30 flex items-center justify-center overflow-y-auto bg-slate-950/40 p-4">
+                    <section
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="add-department-title"
+                        className="my-auto w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl"
+                    >
+                        <div className="mb-6 flex items-start justify-between gap-4">
+                            <div>
+                                <h2 id="add-department-title" className="text-2xl font-bold text-slate-800">
+                                    Add department
+                                </h2>
+                                <p className="mt-1 text-sm text-slate-500">Enter the name of the department.</p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setAddDepartmentOpen(false)}
+                                className="rounded-lg px-3 py-1 text-2xl leading-none text-slate-500 hover:bg-slate-100"
+                                aria-label="Close form"
+                            >
+                                ×
+                            </button>
+                        </div>
+                        <form
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                departmentForm.post('/departments', {
+                                    preserveScroll: true,
+                                    onSuccess: () => {
+                                        departmentForm.reset();
+                                        setAddDepartmentOpen(false);
+                                    },
+                                });
+                            }}
+                            className="space-y-4"
+                        >
+                            <label className="block text-sm font-medium text-slate-700">
+                                Department name
+                                <input
+                                    type="text"
+                                    value={departmentForm.data.name}
+                                    onChange={(event) => departmentForm.setData('name', event.target.value)}
+                                    maxLength={255}
+                                    required
+                                    className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal"
+                                />
+                                {departmentForm.errors.name && <span className="mt-1 block text-xs text-red-600">{departmentForm.errors.name}</span>}
+                            </label>
+                            <div className="flex justify-end gap-3 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setAddDepartmentOpen(false)}
+                                    className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={departmentForm.processing}
+                                    className="rounded-xl bg-[#047857] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#065f46] disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                    {departmentForm.processing ? 'Saving…' : 'Save Department'}
+                                </button>
+                            </div>
+                        </form>
+                    </section>
+                </div>
+            )}
+            <Dialog
+                open={addCategoryOpen}
+                onOpenChange={(open) => {
+                    setAddCategoryOpen(open);
+                    if (!open) {
+                        setEditingCategoryId(null);
+                        categoryForm.reset();
+                    }
+                }}
+            >
+                <DialogContent className="sm:max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle>{editingCategoryId === null ? 'Add category' : 'Edit category'}</DialogTitle>
+                        <DialogDescription>
+                            {editingCategoryId === null
+                                ? 'Create a support category for common IT issues.'
+                                : 'Update the category name or description.'}
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            const options = {
+                                preserveScroll: true,
+                                onSuccess: () => {
+                                    categoryForm.reset();
+                                    setEditingCategoryId(null);
+                                    setAddCategoryOpen(false);
+                                },
+                            };
+
+                            if (editingCategoryId !== null) {
+                                categoryForm.put(route('categories.update', editingCategoryId), options);
+                            } else {
+                                categoryForm.post(route('categories.store'), options);
+                            }
+                        }}
+                        className="space-y-4"
+                    >
+                        <label className="block text-sm font-medium text-slate-700">
+                            Category name
+                            <Input
+                                value={categoryForm.data.name}
+                                onChange={(event) => categoryForm.setData('name', event.target.value)}
+                                maxLength={255}
+                                required
+                                className="mt-1.5"
+                            />
+                            {categoryForm.errors.name && <span className="mt-1 block text-xs text-red-600">{categoryForm.errors.name}</span>}
+                        </label>
+                        <label className="block text-sm font-medium text-slate-700">
+                            Description
+                            <textarea
+                                value={categoryForm.data.description}
+                                onChange={(event) => categoryForm.setData('description', event.target.value)}
+                                maxLength={1000}
+                                rows={3}
+                                className="border-input bg-background focus-visible:ring-ring mt-1.5 block w-full resize-y rounded-md border px-3 py-2 text-sm shadow-xs outline-none focus-visible:ring-2"
+                            />
+                            {categoryForm.errors.description && (
+                                <span className="mt-1 block text-xs text-red-600">{categoryForm.errors.description}</span>
+                            )}
+                        </label>
+                        <div className="flex justify-end gap-3 pt-2">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => {
+                                    setAddCategoryOpen(false);
+                                    setEditingCategoryId(null);
+                                    categoryForm.reset();
+                                }}
+                            >
+                                Cancel
+                            </Button>
+                            <Button type="submit" disabled={categoryForm.processing} className="bg-emerald-700 hover:bg-emerald-800">
+                                {categoryForm.processing ? 'Saving…' : editingCategoryId === null ? 'Save Category' : 'Save Changes'}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
+            <Dialog open={logoutOpen} onOpenChange={setLogoutOpen}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>Confirm logout</DialogTitle>
+                        <DialogDescription>Are you sure you want to log out of your helpdesk account?</DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={() => setLogoutOpen(false)}>
+                            Cancel
+                        </Button>
+                        <Button asChild variant="destructive">
+                            <Link href={route('logout')} method="post" as="button">
+                                Logout
+                            </Link>
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </>
     );
 }
